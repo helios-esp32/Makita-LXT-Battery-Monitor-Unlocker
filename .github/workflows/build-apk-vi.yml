@@ -1,0 +1,53 @@
+name: Build APK tieng Viet
+on:
+  push:
+    paths:
+      - 'MakitaBatteryMonitor/Android_VI/**'
+      - '.github/workflows/build-apk-vi.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: System deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq git zip unzip autoconf libtool pkg-config \
+            zlib1g-dev libncurses5-dev libncursesw5-dev cmake libffi-dev libssl-dev build-essential
+      - name: Buildozer
+        run: pip install buildozer "cython==0.29.37" setuptools
+      - name: Cache buildozer
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.buildozer
+            MakitaBatteryMonitor/Android_VI/.buildozer
+          key: buildozer-vi-${{ hashFiles('MakitaBatteryMonitor/Android_VI/buildozer.spec') }}
+      - name: Build APK
+        working-directory: MakitaBatteryMonitor/Android_VI
+        run: yes | buildozer android debug
+      - name: Rename
+        run: cp MakitaBatteryMonitor/Android_VI/bin/*.apk Makita_Battery_Monitor_VI.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Makita_Battery_Monitor_VI
+          path: Makita_Battery_Monitor_VI.apk
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete apk-vi-latest -y --cleanup-tag || true
+          gh release create apk-vi-latest Makita_Battery_Monitor_VI.apk \
+            --target ${{ github.sha }} --title "Makita Battery Monitor - tieng Viet" \
+            --notes "Ban tieng Viet cua app Makita Battery Monitor. Firmware tren board giu nguyen."
