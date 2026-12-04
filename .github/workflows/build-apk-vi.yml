@@ -34,7 +34,7 @@ jobs:
           key: buildozer-vi2-${{ hashFiles('MakitaBatteryMonitor/Android_VI/buildozer.spec') }}
       - name: Build APK
         run: |
-          mkdir -p /tmp/b && cp MakitaBatteryMonitor/Android_VI/* /tmp/b/
+          mkdir -p /tmp/b && cp MakitaBatteryMonitor/Android_VI/main.py MakitaBatteryMonitor/Android_VI/buildozer.spec /tmp/b/
           cd /tmp/b && yes | buildozer android debug
       - name: Rename
         run: cp /tmp/b/bin/*.apk Makita_Battery_Monitor_VI.apk
