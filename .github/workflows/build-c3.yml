@@ -2,6 +2,8 @@ name: Build ESP32-C3 SuperMini
 on:
   push:
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -28,3 +30,11 @@ jobs:
           path: |
             MakitaUnlocker_C3_merged_0x0.bin
             .pio/build/esp32c3_supermini/firmware.bin
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete c3-latest -y --cleanup-tag || true
+          gh release create c3-latest MakitaUnlocker_C3_merged_0x0.bin \
+            --target ${{ github.sha }} --title "ESP32-C3 SuperMini build" \
+            --notes "Nap file MakitaUnlocker_C3_merged_0x0.bin o dia chi 0x0. DATA=GPIO1, ENABLE=GPIO0 (4.7k keo len 3V3), GND=B-. GPIO3/GPIO4 de trong."
