@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nạp Makita Unlocker cho RP2040-Zero</title>
+<!--
+  Trình nạp UF2 qua WebUSB (giao thức PICOBOOT trong ROM của RP2040).
+  Phần giao thức dựa trên sidecartridge/rp-webusb-picoflash (GPL-3.0),
+  https://github.com/sidecartridge/rp-webusb-picoflash — trang này cũng theo GPL-3.0.
+-->
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+         background: #111418; color: #e7ecef; line-height: 1.5; }
+  main { max-width: 560px; margin: 0 auto; padding: 20px 16px 40px; }
+  h1 { font-size: 1.35rem; margin: 0 0 4px; }
+  p.sub { margin: 0 0 18px; color: #9aa7b0; font-size: .95rem; }
+  ol { padding-left: 1.2em; margin: 0 0 18px; color: #c9d3d9; }
+  li { margin-bottom: 6px; }
+  button { width: 100%; font-size: 1.1rem; font-weight: 600; padding: 16px; border: 0;
+           border-radius: 12px; background: #2f7cf6; color: #fff; }
+  button:disabled { background: #3a4249; color: #8b959c; }
+  .row { display: flex; gap: 10px; align-items: center; margin: 14px 0; font-size: .92rem; color: #9aa7b0; }
+  .row input { flex: 1; min-width: 0; }
+  .bar { height: 14px; background: #262c32; border-radius: 8px; overflow: hidden; margin: 18px 0 8px; }
+  .bar > div { height: 100%; width: 0; background: #2f7cf6; transition: width .2s; }
+  #status { font-weight: 600; min-height: 1.5em; }
+  #status.ok { color: #4cd47a; } #status.err { color: #ff6b6b; }
+  pre { background: #0b0d10; border: 1px solid #262c32; border-radius: 10px; padding: 10px;
+        font-size: .78rem; white-space: pre-wrap; word-break: break-word; max-height: 260px; overflow: auto; }
+  .note { font-size: .85rem; color: #9aa7b0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Nạp Makita Unlocker – RP2040-Zero</h1>
+  <p class="sub">Nạp qua WebUSB, không cần máy tính, không cần mở ổ RPI-RP2.</p>
+  <ol>
+    <li>Tắt hẳn các app quản lý file/USB (Paragon, Total Commander…).</li>
+    <li>Giữ nút <b>BOOT</b> trên board rồi cắm vào điện thoại qua cáp OTG. Nếu điện thoại hỏi mở bằng app nào thì bấm <b>Hủy</b>.</li>
+    <li>Bấm nút bên dưới, chọn thiết bị <b>RP2 Boot</b>.</li>
+  </ol>
+
+  <button id="go">Kết nối &amp; Nạp</button>
+
+  <div class="row">
+    <span>File khác (tùy chọn):</span>
+    <input id="file" type="file" accept=".uf2">
+  </div>
+
+  <div class="bar"><div id="prog"></div></div>
+  <div id="status">Sẵn sàng. Firmware mặc định: Makita LXT Unlocker cho RP2040-Zero.</div>
+  <pre id="log"></pre>
+  <p class="note">Đấu dây: GPIO6 → DATA, GPIO8 → ENABLE (mỗi chân 4.7k kéo lên 3V3), GND → B-. Để trống GPIO0/GPIO1.</p>
+</main>
+
+<script>
+"use strict";
+const VID = 0x2E8A, PID_RP2040 = 0x0003;
+const PICOBOOT_MAGIC = 0x431fd10b;
+const CMD_EXCLUSIVE = 0x01, CMD_REBOOT = 0x02, CMD_ERASE = 0x03, CMD_WRITE = 0x05, CMD_EXIT_XIP = 0x06;
+const IF_RESET = 0x41, IF_CMD_STATUS = 0x42;
+const FLASH_BASE = 0x10000000, FLASH_END = 0x11000000, SECTOR = 4096, PAGE = 256;
+const SRAM_END = 0x20042000;
+const ERASE_CHUNK = 64 * 1024, XFER_CHUNK = 32 * 1024;
+const UF2_MAGIC0 = 0x0A324655, UF2_MAGIC1 = 0x9E5D5157, UF2_END = 0x0AB16F30;
+const UF2_FLAG_NOFLASH = 0x1, UF2_FLAG_FAMILY = 0x2000, FAMILY_RP2040 = 0xe48bff56;
+const DEFAULT_FW = "rp2040zero.uf2";
+
+const $ = id => document.getElementById(id);
+const logEl = $("log"), statusEl = $("status"), progEl = $("prog"), goBtn = $("go");
+function log(s) { logEl.textContent += s + "\n"; logEl.scrollTop = logEl.scrollHeight; }
+function status(s, cls) { statusEl.textContent = s; statusEl.className = cls || ""; }
+function progress(p) { progEl.style.width = Math.max(0, Math.min(100, p)).toFixed(1) + "%"; }
+
+function withTimeout(promise, ms, label) {
+  let t;
+  const to = new Promise((_, rej) => { t = setTimeout(() => rej(new Error(label + " quá thời gian " + ms + "ms")), ms); });
+  return Promise.race([promise, to]).finally(() => clearTimeout(t));
+}
+
+function parseUf2(buf) {
+  const u8 = new Uint8Array(buf);
+  if (u8.length % 512 !== 0 || u8.length === 0) throw new Error("File UF2 không hợp lệ (kích thước)");
+  const pages = new Map();
+  for (let off = 0; off < u8.length; off += 512) {
+    const v = new DataView(buf, off, 512);
+    if (v.getUint32(0, true) !== UF2_MAGIC0 || v.getUint32(4, true) !== UF2_MAGIC1 || v.getUint32(508, true) !== UF2_END)
+      throw new Error("File UF2 không hợp lệ (magic) ở khối " + off / 512);
+    const flags = v.getUint32(8, true);
+    if (flags & UF2_FLAG_NOFLASH) continue;
+    if ((flags & UF2_FLAG_FAMILY) && v.getUint32(28, true) !== FAMILY_RP2040)
+      throw new Error("File UF2 không dành cho RP2040");
+    const addr = v.getUint32(12, true), size = v.getUint32(16, true);
+    if (size !== PAGE || addr % PAGE !== 0) throw new Error("Khối UF2 không đúng 256 byte");
+    if (addr < FLASH_BASE || addr + size > FLASH_END) throw new Error("Địa chỉ ngoài vùng flash: 0x" + addr.toString(16));
+    pages.set(addr, u8.slice(off + 32, off + 32 + size));
+  }
+  if (!pages.size) throw new Error("UF2 không có dữ liệu flash");
+  // Group into sector-aligned contiguous runs, filling gaps with 0xFF.
+  const sectors = [...new Set([...pages.keys()].map(a => a - (a % SECTOR)))].sort((a, b) => a - b);
+  const runs = [];
+  for (const s of sectors) {
+    const last = runs[runs.length - 1];
+    if (last && last.addr + last.len === s) last.len += SECTOR; else runs.push({ addr: s, len: SECTOR });
+  }
+  for (const r of runs) {
+    r.data = new Uint8Array(r.len).fill(0xff);
+    for (let a = r.addr; a < r.addr + r.len; a += PAGE) {
+      const p = pages.get(a); if (p) r.data.set(p, a - r.addr);
+    }
+  }
+  return runs;
+}
+
+function findIface(cfg) {
+  const order = cfg.interfaces.length > 1 ? [cfg.interfaces[1], ...cfg.interfaces] : cfg.interfaces;
+  for (const i of order) {
+    for (const a of i.alternates) {
+      if (a.interfaceClass !== 0xff) continue;
+      const o = a.endpoints.find(e => e.direction === "out"), n = a.endpoints.find(e => e.direction === "in");
+      if (o && n) return { iface: i.interfaceNumber, out: o.endpointNumber, in: n.endpointNumber };
+    }
+  }
+  return null;
+}
+
+class PicoBoot {
+  constructor(dev, f) { this.dev = dev; this.iface = f.iface; this.out = f.out; this.in = f.in; this.token = 1; }
+  async open() {
+    await withTimeout(this.dev.claimInterface(this.iface), 3000, "claimInterface");
+    for (const d of ["out", "in"]) { try { await this.dev.clearHalt(d, d === "out" ? this.out : this.in); } catch (_) {} }
+    await withTimeout(this.dev.controlTransferOut({ requestType: "vendor", recipient: "interface",
+      request: IF_RESET, value: 0, index: this.iface }), 3000, "reset");
+  }
+  async statusText() {
+    try {
+      const r = await this.dev.controlTransferIn({ requestType: "vendor", recipient: "interface",
+        request: IF_CMD_STATUS, value: 0, index: this.iface }, 16);
+      return " (mã bootrom " + r.data.getUint32(4, true) + ")";
+    } catch (_) { return ""; }
+  }
+  async ok(res, label) {
+    if (res && res.status === "ok") return;
+    throw new Error(label + " lỗi: " + (res ? res.status : "?") + await this.statusText());
+  }
+  async cmd(id, args, data, ms = 3000) {
+    const c = new ArrayBuffer(32), v = new DataView(c);
+    v.setUint32(0, PICOBOOT_MAGIC, true); v.setUint32(4, this.token++, true);
+    v.setUint8(8, id); v.setUint8(9, args ? args.byteLength : 0); v.setUint16(10, 0, true);
+    v.setUint32(12, data ? data.byteLength : 0, true);
+    if (args) new Uint8Array(c, 16, args.byteLength).set(new Uint8Array(args));
+    const nm = "Lệnh 0x" + id.toString(16);
+    await this.ok(await withTimeout(this.dev.transferOut(this.out, c), ms, nm), nm + " gửi");
+    if (data) await this.ok(await withTimeout(this.dev.transferOut(this.out, data), ms, nm + " dữ liệu"), nm + " dữ liệu");
+    await this.ok(await withTimeout(this.dev.transferIn(this.in, 64), ms, nm + " xác nhận"), nm + " xác nhận");
+  }
+  args(...words) { const b = new ArrayBuffer(words.length * 4), v = new DataView(b); words.forEach((w, i) => v.setUint32(i * 4, w >>> 0, true)); return b; }
+  exclusive() { const b = new ArrayBuffer(1); new DataView(b).setUint8(0, 1); return this.cmd(CMD_EXCLUSIVE, b); }
+  exitXip() { return this.cmd(CMD_EXIT_XIP); }
+  erase(addr, len) { return this.cmd(CMD_ERASE, this.args(addr, len), null, 5000 + (len / SECTOR) * 400); }
+  write(addr, data) { return this.cmd(CMD_WRITE, this.args(addr, data.byteLength), data, 10000); }
+  async reboot() {
+    try { await this.cmd(CMD_REBOOT, this.args(0, SRAM_END, 500)); }
+    catch (e) { if (!/NetworkError|NotFound|Abort|disconnect/i.test((e.name || "") + e.message)) throw e; }
+  }
+}
+
+async function loadFirmware() {
+  const f = $("file").files[0];
+  if (f) { log("Dùng file: " + f.name); return await f.arrayBuffer(); }
+  log("Tải firmware mặc định…");
+  const r = await fetch(DEFAULT_FW + "?t=" + Date.now());
+  if (!r.ok) throw new Error("Không tải được firmware (" + r.status + ")");
+  return await r.arrayBuffer();
+}
+
+goBtn.addEventListener("click", async () => {
+  if (!navigator.usb) { status("Trình duyệt này không hỗ trợ WebUSB. Hãy dùng Chrome.", "err"); return; }
+  goBtn.disabled = true; logEl.textContent = ""; progress(0);
+  let dev;
+  try {
+    const runs = parseUf2(await loadFirmware());
+    const total = runs.reduce((s, r) => s + r.len, 0);
+    log("Firmware: " + (total / 1024).toFixed(0) + " KB, " + runs.length + " vùng");
+    status("Chọn thiết bị RP2 Boot…");
+    dev = await navigator.usb.requestDevice({ filters: [{ vendorId: VID, productId: PID_RP2040 }] });
+    await dev.open();
+    if (!dev.configuration) await dev.selectConfiguration(1);
+    const f = findIface(dev.configuration);
+    if (!f) throw new Error("Không thấy cổng PICOBOOT trên thiết bị");
+    log("Kết nối: " + (dev.productName || "RP2 Boot") + " iface=" + f.iface);
+    const pb = new PicoBoot(dev, f);
+    await pb.open();
+    await pb.exclusive();
+    await pb.exitXip();
+    let done = 0;
+    status("Đang xóa flash…");
+    for (const r of runs) {
+      for (let o = 0; o < r.len; o += ERASE_CHUNK) {
+        const n = Math.min(ERASE_CHUNK, r.len - o);
+        await pb.erase(r.addr + o, n);
+        done += n; progress(done / total * 30);
+      }
+    }
+    status("Đang ghi firmware…"); done = 0;
+    for (const r of runs) {
+      for (let o = 0; o < r.len; o += XFER_CHUNK) {
+        const chunk = r.data.subarray(o, Math.min(r.len, o + XFER_CHUNK));
+        await pb.write(r.addr + o, chunk);
+        done += chunk.length; progress(30 + done / total * 68);
+      }
+    }
+    log("Ghi xong, khởi động lại board…");
+    await pb.reboot();
+    progress(100);
+    status("Nạp xong! Board đã khởi động lại – rút ra, đấu dây và dùng app Makita Battery Monitor.", "ok");
+  } catch (e) {
+    if (e && e.name === "NotFoundError" && !dev) status("Chưa chọn thiết bị. Giữ BOOT, cắm lại board rồi bấm lại.", "err");
+    else status("Lỗi: " + (e.message || e), "err");
+    log("LỖI: " + (e.stack || e));
+    try { if (dev) await dev.close(); } catch (_) {}
+  } finally {
+    goBtn.disabled = false;
+  }
+});
+</script>
+</body>
+</html>
