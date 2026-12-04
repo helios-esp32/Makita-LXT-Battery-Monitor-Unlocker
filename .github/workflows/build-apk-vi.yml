@@ -16,7 +16,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -30,15 +30,14 @@ jobs:
       - name: Cache buildozer
         uses: actions/cache@v4
         with:
-          path: |
-            ~/.buildozer
-            MakitaBatteryMonitor/Android_VI/.buildozer
-          key: buildozer-vi-${{ hashFiles('MakitaBatteryMonitor/Android_VI/buildozer.spec') }}
+          path: ~/.buildozer
+          key: buildozer-vi2-${{ hashFiles('MakitaBatteryMonitor/Android_VI/buildozer.spec') }}
       - name: Build APK
-        working-directory: MakitaBatteryMonitor/Android_VI
-        run: yes | buildozer android debug
+        run: |
+          mkdir -p /tmp/b && cp MakitaBatteryMonitor/Android_VI/* /tmp/b/
+          cd /tmp/b && yes | buildozer android debug
       - name: Rename
-        run: cp MakitaBatteryMonitor/Android_VI/bin/*.apk Makita_Battery_Monitor_VI.apk
+        run: cp /tmp/b/bin/*.apk Makita_Battery_Monitor_VI.apk
       - uses: actions/upload-artifact@v4
         with:
           name: Makita_Battery_Monitor_VI

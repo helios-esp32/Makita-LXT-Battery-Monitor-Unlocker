@@ -35,6 +35,7 @@ android.blacklist_requirements = sqlite3,sdl2_mixer
 
 android.accept_sdk_license = True
 android.allow_backup        = False
+p4a.branch = v2024.01.21
 
 # Log level: 2 = info, 3 = debug
 [buildozer]
