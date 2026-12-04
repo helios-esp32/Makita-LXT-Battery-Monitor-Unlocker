@@ -1,0 +1,18 @@
+Makita LXT Unlocker - ban sua cho ESP32-C3 SuperMini
+(goc: github.com/synrais/Makita-LXT-Battery-Monitor-Unlocker v1.5.0)
+
+DAU DAY
+  GPIO1  -> DATA  (chan 2 pin Makita)  + 4.7k keo len 3V3
+  GPIO0  -> ENABLE (chan 6)            + 4.7k keo len 3V3
+  GND    -> B- cua pin
+  KHONG noi B+ (18V) vao C3. Nguon C3 lay tu USB.
+  GPIO10 -> (tuy chon) DIN cua 1 LED WS2812 de bao trang thai (VCC 3V3/5V, GND)
+  GPIO3 / GPIO4: DE TRONG. Noi tat 2 chan nay = che do OMEGA LOCK (KHOA pin)!
+
+BUILD (VS Code + PlatformIO)
+  1. Giai nen, File > Open Folder chon thu muc nay.
+  2. Chon env "esp32c3_supermini" (da dat mac dinh) > Build > Upload.
+     Khong nhan board: giu BOOT, cam USB, tha BOOT roi Upload.
+  3. Mo Serial Monitor 115200 de xem thong tin pin,
+     hoac chay MakitaBatteryMonitor/PC/Makita_Battery_Monitor.exe.
+  Go 's' trong serial de quet lai.

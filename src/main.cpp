@@ -28,12 +28,24 @@
 #define FIRMWARE_VERSION "1.5.0"
 
 // ─── Pin definitions ─────────────────────────────────────────
+#if defined(C3_SUPERMINI)
+#define MODE_BRIDGE_TXT "GPIO3-GPIO4"
+// ESP32-C3 SuperMini: GPIO12-17 are SPI flash, GPIO2/8/9 are strapping pins.
+static constexpr uint8_t PIN_ONEWIRE      = 1;   // DATA  (same as ArduinoOBI C3)
+static constexpr uint8_t PIN_ENABLE       = 0;   // ENABLE
+static constexpr uint8_t NEOPIXEL_OUT_PIN = 10;  // optional external WS2812 status LED
+static constexpr uint8_t NUM_PIXELS       = 1;
+static constexpr uint8_t PIN_MODE_OUT     = 3;
+static constexpr uint8_t PIN_MODE_IN1     = 4;   // Omega lock mode (bridge GPIO3-GPIO4)
+#else
+#define MODE_BRIDGE_TXT "GPIO0-GPIO1"
 static constexpr uint8_t PIN_ONEWIRE      = 6;
 static constexpr uint8_t PIN_ENABLE       = 8;
 static constexpr uint8_t NEOPIXEL_OUT_PIN = 16;
 static constexpr uint8_t NUM_PIXELS       = 1;
 static constexpr uint8_t PIN_MODE_OUT     = 0;
 static constexpr uint8_t PIN_MODE_IN1     = 1;   // Omega lock mode (bridge GPIO0-GPIO1)
+#endif
 
 // On RP2040 PIN_MODE_OUT drives HIGH and the inputs use INPUT_PULLDOWN, so a
 // bridge pulls them HIGH. On other boards we drive LOW with INPUT_PULLUP.
@@ -1381,13 +1393,13 @@ void setup() {
     switch (m) {
         case MODE_LOCK:
             Serial.println(F("  Makita OMEGA LOCK Utility - Types 0 / 2 / 3 only"));
-            Serial.println(F("  GPIO0-GPIO1 bridged -> OMEGA LOCK MODE (nybble 34)"));
+            Serial.println(F("  " MODE_BRIDGE_TXT " bridged -> OMEGA LOCK MODE (nybble 34)"));
             Serial.println(F("  Remove bridge to switch to scan/unlock mode."));
             break;
         default:
             Serial.println(F("  Makita Monitor - Scan / Unlock Mode"));
             Serial.println(F("  's' = rescan | auto-detects connect/disconnect"));
-            Serial.println(F("  Bridge GPIO0-GPIO1 for Omega lock."));
+            Serial.println(F("  Bridge " MODE_BRIDGE_TXT " for Omega lock."));
             break;
     }
     print_sep();
@@ -1416,7 +1428,7 @@ void loop() {
                 switch (cur_mode) {
                     case MODE_LOCK:
                         Serial.println(F("  Mode changed -> OMEGA LOCK MODE"));
-                        Serial.println(F("  GPIO0-GPIO1 bridged. Insert battery to lock."));
+                        Serial.println(F("  " MODE_BRIDGE_TXT " bridged. Insert battery to lock."));
                         break;
                     default:
                         Serial.println(F("  Mode changed -> SCAN / UNLOCK MODE"));

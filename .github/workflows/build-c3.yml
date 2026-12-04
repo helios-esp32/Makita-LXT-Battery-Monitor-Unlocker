@@ -1,0 +1,29 @@
+name: Build ESP32-C3 SuperMini
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install platformio
+      - run: pio run -e esp32c3_supermini
+      - name: Merge to single bin (flash at 0x0)
+        run: |
+          B=.pio/build/esp32c3_supermini
+          P=~/.platformio/packages
+          python $P/tool-esptoolpy/esptool.py --chip esp32c3 merge_bin \
+            -o MakitaUnlocker_C3_merged_0x0.bin --flash_mode dio --flash_size 4MB \
+            0x0 $B/bootloader.bin 0x8000 $B/partitions.bin \
+            0xe000 $P/framework-arduinoespressif32/tools/partitions/boot_app0.bin \
+            0x10000 $B/firmware.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MakitaUnlocker_C3
+          path: |
+            MakitaUnlocker_C3_merged_0x0.bin
+            .pio/build/esp32c3_supermini/firmware.bin
